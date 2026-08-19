@@ -1,0 +1,25 @@
+# ─── Secrets — NEVER commit ───────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+# pages.json holds page_id -> live Page access token
+pages.json
+
+# ─── Customer data (PSIDs + health answers) ───────────────────────────────
+conversations.json
+leads.jsonl
+
+# ─── Python ───────────────────────────────────────────────────────────────
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ─── Editors / OS ─────────────────────────────────────────────────────────
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Start the Messenger webhook app.
+# Reminds you to run ngrok in a separate terminal, then launches uvicorn.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+# --- sanity checks ---
+if [ ! -f .env ]; then
+  echo "ERROR: .env not found. Copy the template first:"
+  echo "  cp .env.example .env   # then fill in your real values"
+  exit 1
+fi
+
+if [ ! -x venv/bin/uvicorn ]; then
+  echo "ERROR: venv not set up. Create it first:"
+  echo "  python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
+  exit 1
+fi
+
+# --- reminder ---
+cat <<'EOF'
+------------------------------------------------------------
+Before customers can reach this bot, expose port 8000 with ngrok.
+In a SEPARATE terminal, run:
+
+    ngrok http 8000
+
+Copy the https://<something>.ngrok.app URL it prints and set it as your
+webhook Callback URL in the Meta dashboard (append /webhook).
+------------------------------------------------------------
+EOF
+
+read -r -p "Press Enter once ngrok is running to start the app (Ctrl+C to cancel)... "
+
+echo "Starting app on http://localhost:8000 ..."
+exec ./venv/bin/uvicorn app.main:app --port 8000
