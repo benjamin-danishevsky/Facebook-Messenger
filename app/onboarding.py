@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 import httpx
 
-from app import config
+from app import config, security
 
 SUBSCRIBED_FIELDS = "messages,messaging_postbacks"
 
@@ -41,7 +41,10 @@ async def exchange_code(code: str) -> str:
                 "code": code,
             },
         )
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            security.raise_redacted(exc)
         return response.json()["access_token"]
 
 
@@ -51,7 +54,10 @@ async def list_pages(user_token: str) -> List[Tuple[str, str]]:
         response = await client.get(
             f"{config.GRAPH}/me/accounts", params={"access_token": user_token}
         )
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            security.raise_redacted(exc)
         return [
             (page["id"], page["access_token"])
             for page in response.json().get("data", [])
@@ -68,5 +74,8 @@ async def subscribe_page(page_id: str, page_token: str) -> dict:
                 "access_token": page_token,
             },
         )
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            security.raise_redacted(exc)
         return response.json()

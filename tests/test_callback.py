@@ -59,6 +59,19 @@ def test_callback_stores_and_subscribes_granted_pages():
     assert sub.called
 
 
+@respx.mock
+def test_callback_reports_bad_request_when_token_exchange_fails():
+    respx.get(f"{config.GRAPH}/oauth/access_token").mock(
+        return_value=httpx.Response(400, json={"error": {"message": "bad code"}})
+    )
+
+    state = make_state(config.APP_SECRET)
+    resp = client.get("/fb/callback", params={"code": "BAD_CODE", "state": state})
+
+    assert resp.status_code == 400
+    assert resp.text == "oauth exchange failed"
+
+
 def test_callback_missing_code_is_bad_request():
     state = make_state(config.APP_SECRET)
     resp = client.get("/fb/callback", params={"state": state})
