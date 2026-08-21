@@ -1,0 +1,195 @@
+name: Deploy Backend to IONOS VPC
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: facebook-messenger-deployment
+  cancel-in-progress: false
+
+env:
+  DEPLOY_USER: vlad
+  BACKEND_DIR: /opt/facebook-messenger-api
+  BACKEND_PORT: 8003
+
+jobs:
+  validate:
+    name: Validate Backend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Verify Dependencies
+        run: |
+          uv venv
+          . .venv/bin/activate
+          uv pip install -r requirements.txt
+          echo "✅ Dependencies validated"
+
+
+  deploy:
+    name: Deploy Backend
+    needs: validate
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Package Backend
+        run: |
+          tar --exclude='.git' \
+              --exclude='__pycache__' \
+              --exclude='*.pyc' \
+              --exclude='venv' \
+              --exclude='.venv' \
+              --exclude='node_modules' \
+              --exclude='.pytest_cache' \
+              --exclude='.ruff_cache' \
+              -czf /tmp/backend-${{ github.sha }}.tar.gz .
+          echo "✅ Backend packaged"
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          cat > ~/.ssh/id_rsa << 'EOFKEY'
+          ${{ secrets.SSH_PRIVATE_KEY }}
+          EOFKEY
+          chmod 600 ~/.ssh/id_rsa
+          cat >> ~/.ssh/known_hosts << 'EOFKNOWN'
+          ${{ secrets.SERVER_HOSTKEY }}
+          EOFKNOWN
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Test SSH Connection
+        run: |
+          ssh -o ConnectTimeout=10 ${{ env.DEPLOY_USER }}@${{ secrets.SERVER_IP }} "echo ✅ SSH verified"
+
+      - name: Create Staging Directory
+        run: |
+          STAGE_DIR=$(ssh ${{ env.DEPLOY_USER }}@${{ secrets.SERVER_IP }} "mktemp -d /tmp/facebook-messenger-XXXXXX")
+          echo "STAGE_DIR=$STAGE_DIR" >> $GITHUB_ENV
+
+      - name: Upload Backend Files
+        run: |
+          cat /tmp/backend-${{ github.sha }}.tar.gz | \
+            ssh ${{ env.DEPLOY_USER }}@${{ secrets.SERVER_IP }} \
+            "cd ${{ env.STAGE_DIR }} && tar -xzf - && echo ✅ Files uploaded"
+
+      - name: Deploy Backend
+        run: |
+          ssh ${{ env.DEPLOY_USER }}@${{ secrets.SERVER_IP }} << 'ENDSSH'
+          set -e
+          STAGE_DIR="${{ env.STAGE_DIR }}"
+          BACKEND_DIR="${{ env.BACKEND_DIR }}"
+
+          [ -d "$STAGE_DIR/app" ] || (echo "❌ app directory missing" && exit 1)
+
+          # Stop service only if it already exists
+          if [ -f /etc/systemd/system/facebook-messenger-api.service ]; then
+            echo "⏸️  Stopping service..."
+            sudo systemctl stop facebook-messenger-api
+          fi
+
+          sudo mkdir -p /opt/facebook-messenger-backups
+          BACKUP_DIR="/opt/facebook-messenger-backups/backup-$(date +%Y%m%d-%H%M%S)"
+          if [ -d "$BACKEND_DIR" ]; then
+            sudo cp -r "$BACKEND_DIR" "$BACKUP_DIR"
+          fi
+          (cd /opt/facebook-messenger-backups && ls -t | tail -n +6 | sudo xargs -r rm -rf)
+
+          if [ -d "$BACKEND_DIR/.venv" ]; then
+            sudo mv "$BACKEND_DIR/.venv" /tmp/.venv-preserve-$$
+          fi
+
+          sudo mkdir -p "$BACKEND_DIR"
+          sudo chown -R vlad:vlad "$BACKEND_DIR"
+          rsync -av \
+            --exclude='.venv' \
+            --exclude='.git' \
+            --exclude='__pycache__' \
+            --exclude='*.pyc' \
+            --exclude='.env' \
+            --exclude='pages.json' \
+            --exclude='conversations.json' \
+            --exclude='leads.jsonl' \
+            "$STAGE_DIR/" "$BACKEND_DIR/"
+
+          if [ -d "/tmp/.venv-preserve-$$" ]; then
+            sudo mv /tmp/.venv-preserve-$$ "$BACKEND_DIR/.venv"
+            sudo chown -R vlad:vlad "$BACKEND_DIR/.venv"
+          fi
+
+          # Install systemd service on first deploy only
+          if [ ! -f /etc/systemd/system/facebook-messenger-api.service ]; then
+            echo "🔧 Installing systemd service (first time)..."
+            sudo cp "$BACKEND_DIR/scripts/facebook-messenger-api.service" /etc/systemd/system/facebook-messenger-api.service
+            sudo systemctl daemon-reload
+            sudo systemctl enable facebook-messenger-api
+            echo "✅ systemd service installed and enabled"
+          fi
+
+          cd "$BACKEND_DIR"
+          if [ ! -d ".venv" ]; then
+            uv venv
+          fi
+          source .venv/bin/activate
+          uv pip install -r requirements.txt
+
+          sudo systemctl start facebook-messenger-api || {
+            sudo journalctl -u facebook-messenger-api -n 30 --no-pager
+            exit 1
+          }
+
+          sleep 3
+
+          if ! sudo systemctl is-active --quiet facebook-messenger-api; then
+            sudo journalctl -u facebook-messenger-api -n 50 --no-pager
+            exit 1
+          fi
+
+          echo "✅ Backend deployed"
+          ENDSSH
+
+      - name: Health Check
+        run: |
+          ssh ${{ env.DEPLOY_USER }}@${{ secrets.SERVER_IP }} << 'ENDSSH'
+          BACKEND_PORT="${{ env.BACKEND_PORT }}"
+          max_attempts=30
+          attempt=1
+          while [ $attempt -le $max_attempts ]; do
+            if curl -sf http://localhost:$BACKEND_PORT/health &>/dev/null; then
+              echo "✅ Backend health check passed"
+              exit 0
+            fi
+            sleep 2
+            attempt=$((attempt + 1))
+          done
+          echo "❌ Health check failed"
+          sudo journalctl -u facebook-messenger-api -n 50 --no-pager
+          exit 1
+          ENDSSH
+
+      - name: Log Deployment
+        run: |
+          ssh ${{ env.DEPLOY_USER }}@${{ secrets.SERVER_IP }} \
+            "echo '$(date -u +%Y-%m-%dT%H:%M:%SZ) | BACKEND | ${{ github.sha }}' | sudo tee -a ${{ env.BACKEND_DIR }}/deployments.log"
+
+      - name: Summary
+        run: |
+          echo "✅ Backend Deployment Complete"
+          echo "Commit: ${{ github.sha }}"

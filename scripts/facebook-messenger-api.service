@@ -1,0 +1,27 @@
+[Unit]
+Description=Facebook Messenger FastAPI Service
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=vlad
+Group=vlad
+WorkingDirectory=/opt/facebook-messenger-api
+
+EnvironmentFile=/opt/facebook-messenger-api/.env
+
+ExecStart=/opt/facebook-messenger-api/.venv/bin/uvicorn app.main:app \
+    --host 0.0.0.0 \
+    --port 8003 \
+    --workers 1 \
+    --loop asyncio
+
+Restart=on-failure
+RestartSec=5s
+
+
+[Install]
+WantedBy=multi-user.target

@@ -36,6 +36,12 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
+@app.get("/health")
+def health():
+    """Plain, unauthenticated liveness check for the deploy pipeline."""
+    return {"status": "ok"}
+
+
 @app.get("/webhook")
 def verify(
     mode: str = Query(alias="hub.mode"),
