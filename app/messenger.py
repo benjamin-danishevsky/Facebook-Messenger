@@ -1,7 +1,7 @@
 """Send messages back to a customer through the Meta Send API."""
 import httpx
 
-from app import config
+from app import config, security
 
 
 async def send_message(page_id: str, psid: str, text: str, token: str) -> None:
@@ -15,4 +15,7 @@ async def send_message(page_id: str, psid: str, text: str, token: str) -> None:
     payload = {"recipient": {"id": psid}, "message": {"text": text}}
     async with httpx.AsyncClient() as client:
         response = await client.post(url, params=params, json=payload)
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            security.raise_redacted(exc)

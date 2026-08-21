@@ -18,6 +18,11 @@ from app.store import TokenStore
 
 logger = logging.getLogger("messenger")
 
+# httpx logs "HTTP Request: <method> <url>" at INFO, and this app passes tokens
+# as URL query params. Pin the level so raising the app's own log level can't
+# leak them through httpx's logger, which our exception handling never touches.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 store = TokenStore(config.PAGES_FILE)
 
 
