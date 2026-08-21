@@ -172,7 +172,7 @@ jobs:
           max_attempts=30
           attempt=1
           while [ $attempt -le $max_attempts ]; do
-            if curl -sf http://localhost:$BACKEND_PORT/health &>/dev/null; then
+            if /usr/bin/curl -sf http://localhost:$BACKEND_PORT/health &>/dev/null; then
               echo "✅ Backend health check passed"
               exit 0
             fi
